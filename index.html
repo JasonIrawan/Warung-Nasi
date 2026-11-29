@@ -148,7 +148,7 @@ function staffHTML(){
   <div class="flex">
     <!-- ---SIDEBAR (collapsible)--- -->
     <aside id="sidebar" class="transition-all duration-300 overflow-hidden bg-white fixed md:static top-14 bottom-0 z-30 ${S.hide?'w-0':'w-56 border-r'}">
-      <nav class="p-3 w-56 h-full min-h-[calc(100vh-3.5rem)] flex flex-col gap-2">${nav('kasir','🍽️ Kasir Baru')}${nav('aktif','🕒 Pesanan Aktif',unpaid.length)}<button onclick="confirmLogout()" class="mt-auto w-full py-3 rounded-lg border-2 border-sambal/40 text-sambal font-bold">⎋ Keluar</button></nav>
+      <nav class="p-3 w-56 h-full min-h-[calc(100vh-3.5rem)] flex flex-col gap-2">${nav('kasir','🍽️ Kasir Baru')}${nav('aktif','🕒 Pesanan Aktif',unpaid.length)}<button onclick="confirmLogout()" class="mt-auto w-full py-3 rounded-lg border-2 border-sambal/40 text-sambal font-bold">Keluar</button></nav>
     </aside>
     <main class="flex-1 min-w-0 p-3 md:p-4 transition-all duration-300">${S.tab==='kasir'?kasirPane():aktifPane()}</main>
   </div>`;
@@ -241,7 +241,7 @@ function ownerHTML(){
   <header class="noprint h-14 bg-ink text-white flex items-center gap-3 px-3 sticky top-0 z-40">
     <div class="font-extrabold truncate">Warung Nasi Bersama <span class="font-normal text-white/70 text-sm hidden sm:inline">· Owner</span></div>
     <div id="clock" class="ml-auto text-xs hidden md:block"></div>
-    <button onclick="confirmLogout()" class="ml-auto md:ml-0 bg-sambal text-white font-bold text-base rounded-lg px-5 py-3">⎋ Keluar</button>
+    <button onclick="confirmLogout()" class="ml-auto md:ml-0 bg-sambal text-white font-bold text-base rounded-lg px-5 py-3">Keluar</button>
   </header>
   <main class="max-w-6xl mx-auto p-3 md:p-5">
     <div class="noprint flex gap-2 overflow-x-auto mb-4">${tb('dash','📊 Dashboard')}${tb('menu','🍽️ Kelola Menu & Stok')}${tb('sold','🧾 Pesanan Terjual')}${tb('lap','📄 Laporan')}</div>
