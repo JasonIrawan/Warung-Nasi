@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Warung Nasi Bersama – TPS & Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>
+tailwind.config={theme:{extend:{colors:{pandan:'#1F6F54',sambal:'#C8372D',ink:'#1B2A26'}}}}
+</script>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{font-family:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif;background:#F1F5F3;color:#1B2A26}
+button{touch-action:manipulation;min-height:44px;min-width:44px;cursor:pointer;transition:transform .1s,background-color .15s,filter .15s}
+button:not(:disabled):hover{filter:brightness(.95)}
+button:not(:disabled):active{transform:scale(.97)}
+button:disabled{cursor:not-allowed}
+summary{cursor:pointer}
+@media (prefers-reduced-motion:reduce){button{transition:none}}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #1F6F54;outline-offset:2px}
+@media print{.noprint{display:none!important}body{background:#fff}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="modal"></div>
+
+<script>
+/* ---------- DATA: STORAGE & SEED ---------- */
+const CATS=['Nasi','Lauk','Sayur','Tambahan'];
+const EM={Nasi:'🍚',Lauk:'🍗',Sayur:'🥬',Tambahan:'🥤'};
+const LOW=5; // ambang stok menipis
+const SEED=[
+ {id:'m1',name:'Nasi Putih',cat:'Nasi',price:5000,img:'🍚',stock:60,av:true},
+ {id:'m2',name:'Nasi Kuning',cat:'Nasi',price:6000,img:'🍛',stock:30,av:true},
+ {id:'m3',name:'Ayam Goreng',cat:'Lauk',price:12000,img:'🍗',stock:25,av:true},
+ {id:'m4',name:'Ikan Lele Goreng',cat:'Lauk',price:10000,img:'🐟',stock:18,av:true},
+ {id:'m5',name:'Telur Balado',cat:'Lauk',price:6000,img:'🥚',stock:30,av:true},
+ {id:'m6',name:'Rendang Daging',cat:'Lauk',price:15000,img:'🥩',stock:4,av:true},
+ {id:'m7',name:'Tahu Tempe',cat:'Lauk',price:4000,img:'🟫',stock:40,av:true},
+ {id:'m8',name:'Daun Singkong Gulai',cat:'Sayur',price:5000,img:'🥬',stock:20,av:true},
+ {id:'m9',name:'Sayur Asam',cat:'Sayur',price:5000,img:'🥗',stock:15,av:true},
+ {id:'m10',name:'Es Teh Manis',cat:'Tambahan',price:4000,img:'🥤',stock:50,av:true},
+ {id:'m11',name:'Kerupuk',cat:'Tambahan',price:2000,img:'🍘',stock:3,av:true},
+ {id:'m12',name:'Sambal Ijo',cat:'Tambahan',price:1000,img:'🌶️',stock:40,av:true}
+];
+// paket pintasan: daftar id menu (satu porsi masing-masing)
+const PKG=[
+ {n:'Paket Ayam',ids:['m1','m3','m8'],e:'🍗'},
+ {n:'Paket Lele',ids:['m1','m4','m9'],e:'🐟'},
+ {n:'Paket Rendang',ids:['m1','m6','m8'],e:'🥩'},
+ {n:'Nasi + Telur',ids:['m1','m5'],e:'🥚'}
+];
+const LS=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
+const SV=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let menu=LS('wnb_menu',null); if(!menu){menu=SEED;SV('wnb_menu',menu)}
+let orders=LS('wnb_orders',[]);
+const save=()=>{SV('wnb_menu',menu);SV('wnb_orders',orders)};
+const reload=()=>{menu=LS('wnb_menu',SEED);orders=LS('wnb_orders',[])};
+let role=null;try{role=sessionStorage.getItem('wnb_role')}catch(e){}
+
+/* ---------- HELPER ---------- */
+const $=s=>document.querySelector(s);
+const rp=n=>'Rp '+(+n||0).toLocaleString('id-ID');
+const dot=s=>String(s).replace(/\D/g,'').replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+const undot=s=>+String(s).replace(/\./g,'')||0;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const dayOf=t=>new Date(t).toLocaleDateString('sv-SE');
+const isToday=t=>dayOf(t)===dayOf(Date.now());
+const fmtT=t=>new Date(t).toLocaleString('id-ID',{dateStyle:'short',timeStyle:'short'});
+const tot=it=>it.reduce((s,i)=>s+i.price*i.qty,0);
+const mById=id=>menu.find(m=>m.id===id);
+const pic=m=>/^(https?:|data:)/.test(m.img||'')
+  ?`<img src="${esc(m.img)}" alt="" class="w-full h-full object-cover" onerror="this.outerHTML='<span>${EM[m.cat]||'🍽️'}</span>'">`
+  :`<span>${esc(m.img)||EM[m.cat]||'🍽️'}</span>`;
+function stockAdj(items,sign){items.forEach(i=>{const m=mById(i.id);if(m)m.stock=Math.max(0,m.stock+sign*i.qty)})}
+function toast(t){const d=document.createElement('div');d.className='fixed bottom-4 left-1/2 -translate-x-1/2 bg-ink text-white px-4 py-2 rounded-lg text-sm z-[60]';d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2200)}
+function openModal(h){$('#modal').innerHTML=`<div class="noprint fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-3"><div class="bg-white rounded-xl p-5 w-full max-w-md max-h-[90vh] overflow-auto">${h}</div></div>`}
+function closeModal(){$('#modal').innerHTML=''}
+
+/* ---------- STATE TAMPILAN ---------- */
+const S={tab:'kasir',cat:'Nasi',type:'Makan di Tempat',cart:[],edit:null,note:'',hide:false,q:''};
+const O={tab:'dash',drill:'rev',low:false,range:'today',q:''};
+
+/* ---------- ROUTER / RENDER ---------- */
+function render(){
+  const a=$('#app');
+  if(!role) a.innerHTML=loginHTML();
+  else if(role==='staff') a.innerHTML=staffHTML();
+  else if(role==='owner') a.innerHTML=ownerHTML();
+  const t=$('#toggle-sidebar-btn');
+  if(t) t.addEventListener('click',()=>{S.hide=!S.hide;const s=$('#sidebar');s.classList.toggle('w-0',S.hide);s.classList.toggle('w-56',!S.hide);s.classList.toggle('border-r',!S.hide)});
+  tick();
+}
+function tick(){const c=$('#clock');if(c)c.textContent=new Date().toLocaleString('id-ID',{dateStyle:'full',timeStyle:'medium'})}
+setInterval(tick,1000);
+// sinkronisasi antar tab/tampilan (Kasir <-> Owner)
+window.addEventListener('storage',e=>{if(e.key&&e.key.startsWith('wnb_')&&!$('#modal').innerHTML){reload();render()}});
+
+/* ---------- LOGIN / PEMILIHAN PERAN ---------- */
+// PIN hanya untuk Owner (Kasir masuk tanpa PIN). Ubah di konstanta PIN.
+const PIN={owner:'9999'};
+let pickRole='staff';
+function loginHTML(){
+  const b=r=>`<button onclick="choose('${r}')" class="flex-1 rounded-xl border-2 p-4 text-left min-h-[88px] ${pickRole===r?'border-pandan bg-pandan/10':'border-slate-200'}"><div class="text-2xl">${r==='staff'?'🧾':'📊'}</div><div class="font-bold">${r==='staff'?'Staff / Kasir':'Owner / Pemilik'}</div><div class="text-xs text-slate-500">${r==='staff'?'Langsung masuk, tanpa PIN':'Pantau, kelola menu & laporan'}</div></button>`;
+  return `<div class="min-h-screen flex items-center justify-center p-4"><div class="bg-white rounded-2xl shadow-lg p-6 w-full max-w-md">
+    <h1 class="text-2xl font-extrabold text-pandan">Warung Nasi Bersama</h1>
+    <p class="text-sm text-slate-500 mb-5">Enak, Sehat, dan Terjangkau</p>
+    <div class="flex gap-3 mb-4">${b('staff')}${b('owner')}</div>
+    <div class="${pickRole==='owner'?'':'hidden'}"><label class="text-sm font-semibold" for="pin">PIN Owner</label>
+    <input id="pin" type="password" inputmode="numeric" maxlength="6" class="w-full border rounded-lg p-3 mt-1 text-lg tracking-widest" onkeydown="if(event.key==='Enter')doLogin()">
+    <p id="lerr" class="text-sambal text-sm mt-1 h-5"></p>
+    <button onclick="doLogin()" class="w-full bg-pandan text-white font-bold rounded-lg py-3 mt-2">Masuk sebagai Owner</button>
+    <p class="text-xs text-slate-400 mt-3">PIN demo Owner: 9999.</p></div></div></div>`;
+}
+function doLogin(){
+  if($('#pin').value!==PIN[pickRole]){$('#lerr').textContent='PIN salah. Periksa kembali.';return}
+  role=pickRole;try{sessionStorage.setItem('wnb_role',role)}catch(e){}
+  render();
+}
+function choose(r){
+  if(r==='staff'){role='staff';try{sessionStorage.setItem('wnb_role',role)}catch(e){}S.tab='kasir';render();return}
+  pickRole='owner';render();setTimeout(()=>{const p=$('#pin');if(p)p.focus()},50);
+}
+function logout(){role=null;pickRole='staff';try{sessionStorage.removeItem('wnb_role')}catch(e){}S.cart=[];S.edit=null;render()}
+function confirmLogout(){
+  openModal(`<h3 class="font-bold text-lg">Keluar dari sesi?</h3><p class="text-sm text-slate-600 my-3">${role==='staff'&&S.cart.length?'Keranjang yang belum disimpan akan hilang. ':''}Pesanan dan data lain tetap tersimpan.</p><div class="grid grid-cols-2 gap-2"><button onclick="closeModal()" class="py-3 border rounded-lg font-semibold">Tetap di Sini</button><button onclick="closeModal();logout()" class="py-3 bg-sambal text-white rounded-lg font-bold">Ya, Keluar</button></div>`)
+}
+
+/* =====================================================
+   ---------- HALAMAN KASIR / STAFF VIEW ----------
+   ===================================================== */
+function staffHTML(){
+  if(role!=='staff') return ''; // guard RBAC
+  const unpaid=orders.filter(o=>o.status==='unpaid');
+  const nav=(t,l,n)=>`<button onclick="S.tab='${t}';render()" class="w-full text-left px-4 py-3 rounded-lg font-semibold whitespace-nowrap ${S.tab===t?'bg-pandan text-white':'hover:bg-slate-100'}">${l}${n?` <span class="ml-1 bg-sambal text-white text-xs rounded-full px-2 py-0.5">${n}</span>`:''}</button>`;
+  return `
+  <!-- ---HEADER--- -->
+  <header class="h-14 bg-pandan text-white flex items-center gap-3 px-3 sticky top-0 z-40">
+    <button id="toggle-sidebar-btn" aria-label="Sembunyikan atau tampilkan sidebar" class="w-10 h-10 rounded-lg bg-white/15 text-xl">☰</button>
+    <div class="min-w-0"><div class="font-extrabold leading-tight truncate">Warung Nasi Bersama</div><div class="text-xs text-white/80 truncate hidden sm:block">Enak, Sehat, dan Terjangkau</div></div>
+    <div class="ml-auto text-right text-xs leading-tight"><div class="font-bold">Staff-001</div><div id="clock" class="hidden sm:block"></div></div>
+    
+  </header>
+  <div class="flex">
+    <!-- ---SIDEBAR (collapsible)--- -->
+    <aside id="sidebar" class="transition-all duration-300 overflow-hidden bg-white fixed md:static top-14 bottom-0 z-30 ${S.hide?'w-0':'w-56 border-r'}">
+      <nav class="p-3 w-56 h-full min-h-[calc(100vh-3.5rem)] flex flex-col gap-2">${nav('kasir','🍽️ Kasir Baru')}${nav('aktif','🕒 Pesanan Aktif',unpaid.length)}<button onclick="confirmLogout()" class="mt-auto w-full py-3 rounded-lg border-2 border-sambal/40 text-sambal font-bold">⎋ Keluar</button></nav>
+    </aside>
+    <main class="flex-1 min-w-0 p-3 md:p-4 transition-all duration-300">${S.tab==='kasir'?kasirPane():aktifPane()}</main>
+  </div>`;
+}
+/* ---PANE KASIR: menu + keranjang--- */
+function origQty(id){if(!S.edit)return 0;const o=orders.find(x=>x.id===S.edit);const i=o&&o.items.find(x=>x.id===id);return i?i.qty:0}
+const cartQty=id=>(S.cart.find(i=>i.id===id)||{qty:0}).qty;
+const avail=m=>m.stock+origQty(m.id)-cartQty(m.id);
+function kasirPane(){
+  const list=menu.filter(m=>m.cat===S.cat);
+  const type=t=>`<button onclick="S.type='${t}';render()" class="flex-1 py-3 rounded-lg font-bold ${S.type===t?'bg-sambal text-white':'bg-white border'}">${t==='Makan di Tempat'?'🍽️ ':'🥡 '}${t}</button>`;
+  const tab=c=>`<button onclick="S.cat='${c}';render()" class="px-4 py-3 rounded-lg font-semibold whitespace-nowrap ${S.cat===c?'bg-pandan text-white':'bg-white border'}">${c}</button>`;
+  const card=m=>{const a=avail(m),off=!m.av||a<=0;return `<div class="bg-white rounded-xl border overflow-hidden flex flex-col ${off?'opacity-50':''}">
+    <div class="h-24 sm:h-28 bg-slate-100 flex items-center justify-center text-5xl overflow-hidden">${pic(m)}</div>
+    <div class="p-2 flex-1"><div class="font-semibold text-sm leading-tight">${esc(m.name)}</div><div class="text-pandan font-bold">${rp(m.price)}</div><div class="text-xs ${m.stock<=LOW?'text-sambal font-semibold':'text-slate-500'}">${!m.av?'Tidak tersedia':'Stok '+m.stock}</div></div>
+    <button ${off?'disabled':''} onclick="addItem('${m.id}')" aria-label="Tambah ${esc(m.name)}" class="m-2 mt-0 h-12 rounded-lg bg-pandan text-white text-2xl font-bold active:scale-95 disabled:bg-slate-300">+</button></div>`};
+  return `<div class="grid lg:grid-cols-3 gap-4">
+   <section class="lg:col-span-2 space-y-3">
+    ${S.edit?`<div class="bg-amber-100 border border-amber-300 rounded-lg p-3 text-sm font-semibold">Mengedit pesanan ${S.edit}</div>`:''}
+    <div class="flex gap-2">${type('Makan di Tempat')}${type('Dibawa Pulang (Takeaway)')}</div>
+    <!-- ---PAKET CEPAT--- -->
+    <div class="flex gap-2 overflow-x-auto pb-1">${PKG.map((p,i)=>`<button onclick="addPkg(${i})" class="shrink-0 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 text-sm font-semibold">${p.e} ${p.n}</button>`).join('')}</div>
+    <!-- ---TAB KATEGORI--- -->
+    <div class="flex gap-2 overflow-x-auto">${CATS.map(tab).join('')}</div>
+    <!-- ---GRID MENU--- -->
+    <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">${list.map(card).join('')||'<p class="text-slate-500 col-span-full">Belum ada menu di kategori ini.</p>'}</div>
+   </section>
+   <!-- ---KERANJANG--- -->
+   <section class="bg-white rounded-xl border p-4 h-fit lg:sticky lg:top-20">
+    <h2 class="font-bold text-lg mb-2">Pesanan ${S.edit||'Baru'}</h2>
+    <div class="space-y-2 max-h-72 overflow-auto">${S.cart.map(i=>`<div class="flex items-center gap-2"><div class="flex-1 min-w-0"><div class="text-sm font-semibold truncate">${esc(i.name)}</div><div class="text-xs text-slate-500">${rp(i.price)}</div></div>
+      <button onclick="chg('${i.id}',-1)" class="w-10 h-10 rounded-lg bg-slate-100 text-xl" aria-label="Kurangi">−</button><span class="w-6 text-center font-bold">${i.qty}</span><button onclick="chg('${i.id}',1)" class="w-10 h-10 rounded-lg bg-pandan text-white text-xl" aria-label="Tambah">+</button></div>`).join('')||'<p class="text-sm text-slate-500">Pilih menu atau paket untuk mulai mencatat.</p>'}</div>
+    <input id="note" value="${esc(S.note)}" oninput="S.note=this.value" placeholder="Nama / No. meja (opsional)" class="w-full border rounded-lg p-3 mt-3 text-sm">
+    <div class="flex justify-between font-extrabold text-xl my-3"><span>Total</span><span>${rp(tot(S.cart))}</span></div>
+    <button onclick="saveOrder()" class="w-full py-3 rounded-lg bg-pandan text-white font-bold disabled:bg-slate-300" ${S.cart.length?'':'disabled'}>${S.edit?'Simpan Perubahan':'Simpan Pesanan (Belum Dibayar)'}</button>
+    <button onclick="resetCart()" class="w-full py-2 mt-2 text-sm text-slate-500">${S.edit?'Batal Edit':'Kosongkan'}</button>
+   </section></div>`;
+}
+function addItem(id){const m=mById(id);if(!m||!m.av||avail(m)<=0){toast('Stok tidak cukup');return}
+  const c=S.cart.find(i=>i.id===id);c?c.qty++:S.cart.push({id,name:m.name,price:m.price,qty:1});render()}
+function addPkg(i){PKG[i].ids.forEach(id=>{const m=mById(id);if(m&&m.av&&avail(m)>0){const c=S.cart.find(x=>x.id===id);c?c.qty++:S.cart.push({id,name:m.name,price:m.price,qty:1})}});render()}
+function chg(id,d){const c=S.cart.find(i=>i.id===id);if(!c)return;if(d>0&&avail(mById(id)||{stock:0,id})<=0){toast('Stok tidak cukup');return}
+  c.qty+=d;if(c.qty<=0)S.cart=S.cart.filter(i=>i.id!==id);render()}
+function resetCart(){S.cart=[];S.edit=null;S.note='';render()}
+function saveOrder(){
+  if(!S.cart.length)return;
+  const items=S.cart.map(i=>({...i}));
+  if(S.edit){const o=orders.find(x=>x.id===S.edit);stockAdj(o.items,1);o.items=items;o.type=S.type;o.note=S.note;stockAdj(items,-1);toast(o.id+' diperbarui')}
+  else{let seq=LS('wnb_seq',124)+1;SV('wnb_seq',seq);const id='WN-'+String(seq).padStart(5,'0');
+    orders.push({id,type:S.type,note:S.note,items,status:'unpaid',created:Date.now(),cashier:'Staff-001'});stockAdj(items,-1);toast('Pesanan '+id+' disimpan')}
+  save();S.cart=[];S.edit=null;S.note='';render();
+}
+/* ---PANE PESANAN AKTIF / BELUM LUNAS--- */
+function aktifPane(){
+  return `<div class="max-w-3xl mx-auto"><h2 class="font-bold text-xl mb-2">Pesanan Belum Lunas</h2>
+  <input id="q" value="${esc(S.q)}" oninput="S.q=this.value;$('#alist').innerHTML=aktifList()" placeholder="Cari Order ID, mis. WN-00125" class="w-full border rounded-lg p-3 mb-3 bg-white">
+  <div id="alist" class="grid sm:grid-cols-2 gap-3">${aktifList()}</div></div>`;
+}
+function aktifList(){
+  const q=S.q.trim().toLowerCase();
+  const l=orders.filter(o=>o.status==='unpaid'&&(!q||o.id.toLowerCase().includes(q)||(o.note||'').toLowerCase().includes(q))).sort((a,b)=>a.created-b.created);
+  return l.map(o=>`<div class="bg-white rounded-xl border p-4"><div class="flex justify-between"><b>${o.id}</b><span class="text-xs bg-amber-100 rounded-full px-2 py-1">Belum Dibayar</span></div>
+   <div class="text-xs text-slate-500">${esc(o.type)} · ${fmtT(o.created)}${o.note?' · '+esc(o.note):''}</div>
+   <ul class="text-sm my-2">${o.items.map(i=>`<li class="flex justify-between"><span>${i.qty}× ${esc(i.name)}</span><span>${rp(i.qty*i.price)}</span></li>`).join('')}</ul>
+   <div class="flex justify-between font-extrabold border-t pt-2"><span>Total</span><span>${rp(tot(o.items))}</span></div>
+   <button onclick="payModal('${o.id}')" class="w-full mt-3 py-3 rounded-lg bg-pandan text-white font-bold">Bayar Sekarang</button><div class="grid grid-cols-2 gap-2 mt-2"><button onclick="editOrder('${o.id}')" class="py-3 rounded-lg border font-semibold">✎ Edit</button><button onclick="cancelOrder('${o.id}')" class="py-3 rounded-lg border border-sambal/40 text-sambal font-semibold">Batalkan</button></div></div>`).join('')
+   ||'<p class="text-slate-500 col-span-full">Tidak ada pesanan yang belum lunas.</p>';
+}
+function editOrder(id){const o=orders.find(x=>x.id===id);S.cart=o.items.map(i=>({...i}));S.edit=id;S.type=o.type;S.note=o.note||'';S.tab='kasir';render()}
+function cancelOrder(id){if(!confirm('Batalkan pesanan '+id+'? Stok akan dikembalikan.'))return;const o=orders.find(x=>x.id===id);stockAdj(o.items,1);orders=orders.filter(x=>x.id!==id);save();render()}
+function payModal(id){const o=orders.find(x=>x.id===id),t=tot(o.items);
+  openModal(`<h3 class="font-bold text-lg">Bayar ${id}</h3><div class="text-3xl font-extrabold text-pandan my-2">${rp(t)}</div>
+   <div class="text-sm font-semibold mb-1">Metode pembayaran</div><input type="hidden" id="pm" value="Tunai"><div class="grid grid-cols-3 gap-2 mb-3">${['Tunai','QRIS','Transfer'].map(x=>`<button class="pmb py-3 rounded-lg border-2 font-semibold ${x==='Tunai'?'bg-pandan text-white border-pandan':''}" data-m="${x}" onclick="setPay('${x}')">${x}</button>`).join('')}</div><div id="qrisbox" class="hidden bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-sm mb-3">Pelanggan membayar sesuai total di atas. Tidak perlu memasukkan nominal; langsung konfirmasi setelah pembayaran diterima.</div>
+   <div id="cashbox"><label class="text-sm font-semibold">Uang diterima</label><input id="cash" inputmode="numeric" oninput="this.value=dot(this.value);$('#chg').textContent=rp(Math.max(0,undot(this.value)-${t}))" class="w-full border rounded-lg p-3" placeholder="${dot(t)}">
+   <div class="flex justify-between my-3 font-semibold"><span>Kembalian</span><span id="chg">Rp 0</span></div></div>
+   <div class="grid grid-cols-2 gap-2"><button onclick="closeModal()" class="py-3 border rounded-lg">Tutup</button><button onclick="confirmPay('${id}')" class="py-3 bg-pandan text-white rounded-lg font-bold">Konfirmasi Lunas</button></div>`)}
+function setPay(m){$('#pm').value=m;document.querySelectorAll('.pmb').forEach(b=>{const on=b.dataset.m===m;b.classList.toggle('bg-pandan',on);b.classList.toggle('text-white',on);b.classList.toggle('border-pandan',on)});$('#cashbox').classList.toggle('hidden',m!=='Tunai');$('#qrisbox').classList.toggle('hidden',m==='Tunai')}
+function confirmPay(id){const o=orders.find(x=>x.id===id),t=tot(o.items),m=$('#pm').value,c=m==='Tunai'?undot($('#cash').value):0;
+  if(m==='Tunai'&&c&&c<t){toast('Uang kurang dari total');return}
+  o.status='paid';o.paidAt=Date.now();o.method=m;o.cash=c;save();closeModal();toast(id+' lunas');render()}
+
+/* =====================================================
+   ---------- OWNER EXECUTIVE DASHBOARD ----------
+   ===================================================== */
+function ownerHTML(){
+  if(role!=='owner') return ''; // guard RBAC
+  const tb=(t,l)=>`<button onclick="O.tab='${t}';render()" class="px-4 py-3 rounded-lg font-semibold whitespace-nowrap ${O.tab===t?'bg-pandan text-white':'bg-white border'}">${l}</button>`;
+  return `
+  <!-- ---HEADER OWNER--- -->
+  <header class="noprint h-14 bg-ink text-white flex items-center gap-3 px-3 sticky top-0 z-40">
+    <div class="font-extrabold truncate">Warung Nasi Bersama <span class="font-normal text-white/70 text-sm hidden sm:inline">· Owner</span></div>
+    <div id="clock" class="ml-auto text-xs hidden md:block"></div>
+    <button onclick="confirmLogout()" class="ml-auto md:ml-0 bg-sambal text-white font-bold text-base rounded-lg px-5 py-3">⎋ Keluar</button>
+  </header>
+  <main class="max-w-6xl mx-auto p-3 md:p-5">
+    <div class="noprint flex gap-2 overflow-x-auto mb-4">${tb('dash','📊 Dashboard')}${tb('menu','🍽️ Kelola Menu & Stok')}${tb('sold','🧾 Pesanan Terjual')}${tb('lap','📄 Laporan')}</div>
+    ${O.tab==='dash'?dashPane():O.tab==='menu'?menuPane():O.tab==='sold'?soldPane():lapPane()}
+  </main>`;
+}
+/* ---KARTU RINGKASAN (DRILL-DOWN)--- */
+function dashPane(){
+  const td=orders.filter(o=>isToday(o.created)),paid=orders.filter(o=>o.status==='paid'&&isToday(o.paidAt));
+  const rev=tot(paid.flatMap(o=>o.items)),qty=paid.flatMap(o=>o.items).reduce((s,i)=>s+i.qty,0);
+  const low=menu.filter(m=>m.stock<=LOW);
+  const card=(k,l,v,sub,act,warn)=>`<button onclick="${act}" class="text-left rounded-xl p-4 border-2 min-h-[112px] bg-white ${O.drill===k&&k!=='stock'?'border-pandan':warn?'border-sambal':'border-transparent'} shadow-sm"><div class="text-sm text-slate-500">${l}</div><div class="text-2xl font-extrabold ${warn?'text-sambal':''}">${v}</div><div class="text-xs text-slate-500">${sub}</div></button>`;
+  return `<div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+    ${card('rev','Pendapatan Harian',rp(rev),paid.length+' transaksi lunas',"O.drill='rev';render()")}
+    ${card('trx','Total Transaksi',td.length,td.filter(o=>o.status==='unpaid').length+' belum dibayar',"O.drill='trx';render()")}
+    ${card('qty','Porsi Terjual',qty,'item pada transaksi lunas',"O.drill='qty';render()")}
+    ${card('stock','Status Stok',low.length?low.length+' menipis':'Aman','klik untuk kelola stok',"O.tab='menu';O.low=true;render()",low.length>0)}
+  </div><div class="bg-white rounded-xl border p-4 overflow-x-auto">${drill(td,paid)}</div>`;
+}
+function tbl(h,rows){return `<table class="w-full text-sm"><thead><tr class="text-left border-b">${h.map(x=>`<th class="py-2 pr-3">${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr class="border-b last:border-0">${r.map(c=>`<td class="py-2 pr-3">${c}</td>`).join('')}</tr>`).join('')||`<tr><td class="py-4 text-slate-500" colspan="${h.length}">Belum ada data hari ini.</td></tr>`}</tbody></table>`}
+function drill(td,paid){
+  const items=o=>o.items.map(i=>i.qty+'× '+esc(i.name)).join(', ');
+  if(O.drill==='rev') return '<h3 class="font-bold mb-2">Rincian Pendapatan Hari Ini</h3>'+tbl(['ID','Lunas','Metode','Item','Total'],paid.map(o=>[o.id,fmtT(o.paidAt),o.method,items(o),rp(tot(o.items))]));
+  if(O.drill==='trx') return '<h3 class="font-bold mb-2">Seluruh Transaksi Hari Ini</h3>'+tbl(['ID','Waktu','Jenis','Status','Total'],td.map(o=>[o.id,fmtT(o.created),esc(o.type),o.status==='paid'?'<b class="text-pandan">Lunas</b>':'<b class="text-amber-600">Belum Dibayar</b>',rp(tot(o.items))]));
+  const agg={};paid.flatMap(o=>o.items).forEach(i=>{agg[i.name]=agg[i.name]||{q:0,r:0};agg[i.name].q+=i.qty;agg[i.name].r+=i.qty*i.price});
+  return '<h3 class="font-bold mb-2">Rincian Porsi Terjual Hari Ini</h3>'+tbl(['Menu','Porsi','Nilai'],Object.entries(agg).sort((a,b)=>b[1].q-a[1].q).map(([n,v])=>[esc(n),v.q,rp(v.r)]));
+}
+/* ---KELOLA MENU & STOK (CRUD)--- */
+function menuPane(){
+  const l=menu.filter(m=>!O.low||m.stock<=LOW);
+  return `<div class="flex flex-wrap gap-2 items-center mb-3">
+    <button onclick="menuForm()" class="bg-pandan text-white font-bold rounded-lg px-4 py-3">+ Tambah Menu</button>
+    <button onclick="O.low=!O.low;render()" class="rounded-lg px-4 py-3 border font-semibold ${O.low?'bg-sambal text-white border-sambal':'bg-white'}">${O.low?'Menampilkan stok menipis (tampilkan semua)':'Filter stok menipis'}</button></div>
+  <div class="grid md:grid-cols-2 gap-3">${l.map(m=>`<div class="bg-white rounded-xl border p-3 flex gap-3 ${m.stock<=LOW?'border-sambal':''}">
+    <div class="w-16 h-16 shrink-0 rounded-lg bg-slate-100 flex items-center justify-center text-3xl overflow-hidden">${pic(m)}</div>
+    <div class="flex-1 min-w-0"><div class="font-bold truncate">${esc(m.name)}</div><div class="flex flex-wrap items-center gap-1.5 text-xs font-medium mt-1"><!-- Badge Kategori -->
+  <span class="px-2 py-0.5 rounded border border-slate-300 bg-slate-50 text-slate-700">
+    ${m.cat}
+  </span>
+  <!-- Badge Harga -->
+  <span class="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-700 font-semibold">
+    ${rp(m.price)}
+  </span>
+  <!-- Badge Status (Hijau jika Tersedia, Merah jika Nonaktif) -->
+  <span class="px-2 py-0.5 rounded border ${m.av ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-rose-300 bg-rose-50 text-rose-700'}">
+    ${m.av ? 'Tersedia' : 'Nonaktif'}
+  </span></div>
+     <div class="flex flex-wrap items-center gap-1 mt-2"><button onclick="stk('${m.id}',-1)" class="w-10 h-10 rounded-lg bg-slate-100 text-xl" aria-label="Kurangi stok">−</button>
+      <input type="number" inputmode="numeric" min="0" value="${m.stock}" onchange="setStk('${m.id}',this.value)" aria-label="Stok ${esc(m.name)}" class="w-16 h-10 text-center border rounded-lg font-bold ${m.stock<=LOW?'text-sambal':''}">
+      <button onclick="stk('${m.id}',1)" class="w-10 h-10 rounded-lg bg-pandan text-white text-xl" aria-label="Tambah stok">+</button>
+      <button onclick="menuForm('${m.id}')" class="ml-auto px-3 h-10 border rounded-lg text-sm">Edit</button><button onclick="delMenu('${m.id}')" class="px-3 h-10 border rounded-lg text-sm text-sambal">Hapus</button></div></div></div>`).join('')||'<p class="text-slate-500">Tidak ada menu yang cocok.</p>'}</div>`;
+}
+function stk(id,d){const m=mById(id);m.stock=Math.max(0,m.stock+d);save();render()}
+function setStk(id,v){mById(id).stock=Math.max(0,parseInt(v)||0);save();render()}
+function delMenu(id){if(!confirm('Hapus menu ini dari daftar?'))return;menu=menu.filter(m=>m.id!==id);save();render()}
+function menuForm(id){
+  const m=id?mById(id):{name:'',cat:'Nasi',price:'',img:'',stock:10,av:true};
+  openModal(`<h3 class="font-bold text-lg mb-3">${id?'Edit':'Tambah'} Menu</h3><div class="space-y-3">
+   <input id="f-name" value="${esc(m.name)}" placeholder="Nama menu" class="w-full border rounded-lg p-3">
+   <select id="f-cat" class="w-full border rounded-lg p-3">${CATS.map(c=>`<option ${c===m.cat?'selected':''}>${c}</option>`).join('')}</select>
+   <input id="f-price" inputmode="numeric" value="${m.price?dot(m.price):''}" oninput="this.value=dot(this.value)" placeholder="Harga, mis. 10.000" class="w-full border rounded-lg p-3">
+   <input id="f-img" value="${/^data:/.test(m.img)?'':esc(m.img)}" placeholder="Emoji atau URL foto" class="w-full border rounded-lg p-3">
+   <input type="file" accept="image/*" onchange="pickImg(this)" class="text-sm w-full"><div id="f-prev" class="text-xs text-slate-500">${/^data:/.test(m.img)?'Foto tersimpan.':''}</div>
+   <input id="f-stock" type="number" inputmode="numeric" min="0" value="${m.stock}" class="w-full border rounded-lg p-3" aria-label="Stok">
+   <label class="flex items-center gap-2"><input id="f-av" type="checkbox" ${m.av?'checked':''} class="w-5 h-5"> Tersedia dijual</label>
+   <div class="grid grid-cols-2 gap-2"><button onclick="closeModal()" class="py-3 border rounded-lg">Batal</button><button onclick="saveMenu('${id||''}')" class="py-3 bg-pandan text-white rounded-lg font-bold">Simpan</button></div></div>`);
+  window._img=/^data:/.test(m.img)?m.img:'';
+}
+function pickImg(inp){const f=inp.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas'),s=Math.min(1,240/Math.max(im.width,im.height));c.width=im.width*s;c.height=im.height*s;c.getContext('2d').drawImage(im,0,0,c.width,c.height);window._img=c.toDataURL('image/jpeg',.7);$('#f-prev').textContent='Foto siap disimpan.'};im.src=r.result};r.readAsDataURL(f)}
+function saveMenu(id){
+  const name=$('#f-name').value.trim(),price=undot($('#f-price').value);
+  if(!name||!price){toast('Nama dan harga wajib diisi');return}
+  const typed=$('#f-img').value.trim(),d={name,cat:$('#f-cat').value,price,img:typed||window._img||'',stock:Math.max(0,parseInt($('#f-stock').value)||0),av:$('#f-av').checked};
+  if(id)Object.assign(mById(id),d);else menu.push({id:'m'+Date.now(),...d});
+  save();closeModal();render();
+}
+/* ---DETAIL PESANAN TERJUAL--- */
+function soldPane(){
+  const rg=(k,l)=>`<button onclick="O.range='${k}';render()" class="px-4 rounded-lg font-semibold border ${O.range===k?'bg-pandan text-white border-pandan':'bg-white'}">${l}</button>`;
+  return `<div class="flex flex-wrap gap-2 mb-3">${rg('today','Hari Ini')}${rg('7d','7 Hari')}${rg('all','Semua')}<input id="sq" value="${esc(O.q)}" oninput="O.q=this.value;$('#slist').innerHTML=soldList()" placeholder="Cari Order ID atau nama" class="flex-1 min-w-[180px] border rounded-lg p-3 bg-white"></div><div id="slist">${soldList()}</div>`;
+}
+function soldList(){
+  const now=Date.now(),q=O.q.trim().toLowerCase();
+  const l=orders.filter(o=>o.status==='paid'&&(O.range==='all'||(O.range==='today'?isToday(o.paidAt):now-o.paidAt<7*864e5))&&(!q||o.id.toLowerCase().includes(q)||(o.note||'').toLowerCase().includes(q))).sort((a,b)=>b.paidAt-a.paidAt);
+  const its=l.flatMap(o=>o.items),box=(k,v)=>`<div class="bg-white rounded-xl border p-3"><div class="text-xs text-slate-500">${k}</div><div class="text-lg font-extrabold">${v}</div></div>`;
+  return `<div class="grid grid-cols-3 gap-3 mb-3 text-center">${box('Transaksi',l.length)}${box('Porsi',its.reduce((s,i)=>s+i.qty,0))}${box('Pendapatan',rp(tot(its)))}</div>`+
+  (l.map(o=>`<details class="bg-white rounded-xl border mb-2"><summary class="p-4 flex flex-wrap items-center gap-x-4 gap-y-1 min-h-[44px]"><b>${o.id}</b><span class="text-sm text-slate-500">${fmtT(o.paidAt)} · ${esc(o.method)}</span><b class="ml-auto text-pandan">${rp(tot(o.items))}</b></summary><div class="px-4 pb-4 overflow-x-auto"><div class="text-xs text-slate-500 mb-2">${esc(o.type)} · Kasir ${esc(o.cashier||'-')} · Dipesan ${fmtT(o.created)}${o.note?' · '+esc(o.note):''}</div>${tbl(['Menu','Harga','Porsi','Subtotal'],o.items.map(i=>[esc(i.name),rp(i.price),i.qty,rp(i.price*i.qty)]))}<div class="text-sm mt-2 text-right">${o.method==='Tunai'&&o.cash?'Tunai '+rp(o.cash)+' · Kembalian '+rp(Math.max(0,o.cash-tot(o.items))):''}</div></div></details>`).join('')||'<p class="text-slate-500">Belum ada pesanan terjual pada rentang ini.</p>');
+}
+/* ---LAPORAN & EKSPOR--- */
+function lapPane(){
+  const paid=orders.filter(o=>o.status==='paid');
+  return `<div class="noprint flex flex-wrap gap-2 mb-3"><button onclick="exportCSV()" class="bg-pandan text-white font-bold rounded-lg px-4 py-3">⬇ Unduh CSV (Excel)</button><button onclick="window.print()" class="bg-ink text-white font-bold rounded-lg px-4 py-3">🖨 Cetak / Simpan PDF</button></div>
+  <div class="bg-white rounded-xl border p-4 overflow-x-auto"><h2 class="font-bold text-lg">Laporan Transaksi · Warung Nasi Bersama</h2>
+  <p class="text-sm text-slate-500 mb-2">Dicetak ${fmtT(Date.now())} · Total lunas ${rp(tot(paid.flatMap(o=>o.items)))} dari ${paid.length} transaksi</p>
+  ${tbl(['ID','Waktu','Jenis','Status','Metode','Total'],orders.slice().reverse().map(o=>[o.id,fmtT(o.created),esc(o.type),o.status==='paid'?'Lunas':'Belum Dibayar',o.method||'-',rp(tot(o.items))]))}</div>`;
+}
+function exportCSV(){
+  const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+  const rows=[['Order ID','Waktu','Jenis','Catatan','Status','Metode','Item','Total']].concat(orders.map(o=>[o.id,fmtT(o.created),o.type,o.note||'',o.status==='paid'?'Lunas':'Belum Dibayar',o.method||'',o.items.map(i=>i.qty+'x '+i.name).join('; '),tot(o.items)]));
+  const b=new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='laporan-warung-'+dayOf(Date.now())+'.csv';a.click();
+}
+
+/* ---START--- */
+render();
+</script>
+</body>
+</html>
