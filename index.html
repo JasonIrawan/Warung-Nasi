@@ -36,7 +36,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
    JANGAN PERNAH memakai "secret" / "service_role".
    ===================================================== */
 const SUPABASE_URL='https://ocwplpovttsqtgdmzmtg.supabase.co';   // contoh: https://abcdxyz.supabase.co
-const SUPABASE_KEY='sb_publishable_KYMkF4yXgqwn7-Dr16-d4w_GbmIzNv8'; // contoh: sb_publishable_1234567890abcdef
+const SUPABASE_KEY='sb_publishable_KYMkF4yXgqwn7-Dr16-d4w_GbmIzNv8';
 
 /* ---------- DATA: SUPABASE ---------- */
 const CATS=['Nasi','Lauk','Sayur','Tambahan'];
@@ -95,6 +95,19 @@ async function loadExp(){
   expLoaded=true;expErr='';
 }
 const sumExp=l=>l.reduce((s,x)=>s+x.amt,0);
+/* ---------- TAGIHAN RUTIN & GAJI ---------- */
+const FREK=['Bulanan','Mingguan','Tanpa jadwal'], INGAT=3; // peringatan H-3
+let bills=[],billLoaded=false,billErr='';
+async function loadBills(){
+  const pin=ownerPin;if(!pin)return;
+  const {data,error}=await db.rpc('owner_tagihan_daftar',{p_pin:pin});
+  if(pin!==ownerPin)return;
+  if(error){billErr=error.message;return}
+  bills=data.map(r=>({id:r.tagihan_id,name:r.nama,cat:r.kategori,freq:r.frekuensi,amt:r.nominal,due:r.jatuh_tempo,last:r.terakhir_dibayar}));
+  billLoaded=true;billErr='';
+}
+const sisaHari=d=>Math.round((Date.parse(d)-Date.parse(dayOf(Date.now())))/864e5);
+const dueBills=()=>bills.filter(b=>b.due&&sisaHari(b.due)<=INGAT);
 // gambar ulang tanpa menghilangkan kursor di kolom yang sedang diketik
 function redraw(){
   if($('#modal').innerHTML)return;
@@ -103,7 +116,7 @@ function redraw(){
   if(id){const x=document.getElementById(id);if(x){x.focus();try{x.setSelectionRange(pos,pos)}catch(e){}}}
 }
 async function refresh(){
-  await Promise.all([reload(),loadExp()]);
+  await Promise.all([reload(),loadExp(),loadBills()]);
   if(S.edit&&loaded&&!loadErr&&!orders.some(o=>o.id===S.edit&&o.status==='unpaid')){
     S.cart=[];S.edit=null;S.note='';toast('Pesanan yang diedit sudah dibayar/dibatalkan')}
   redraw();
@@ -207,7 +220,7 @@ function choose(r){
   if(r==='staff'){role='staff';try{sessionStorage.setItem('wnb_role',role)}catch(e){}S.tab='kasir';render();refresh();return}
   pickRole='owner';render();setTimeout(()=>{const p=$('#pin');if(p)p.focus()},50);
 }
-function logout(){role=null;ownerPin=null;exps=[];expLoaded=false;expErr='';Object.assign(E,{tgl:'',ket:'',jml:''});pickRole='staff';try{sessionStorage.removeItem('wnb_role')}catch(e){}S.cart=[];S.edit=null;render()}
+function logout(){role=null;ownerPin=null;exps=[];expLoaded=false;expErr='';bills=[];billLoaded=false;billErr='';Object.assign(E,{tgl:'',ket:'',jml:''});pickRole='staff';try{sessionStorage.removeItem('wnb_role')}catch(e){}S.cart=[];S.edit=null;render()}
 function confirmLogout(){
   openModal(`<h3 class="font-bold text-lg">Keluar dari sesi?</h3><p class="text-sm text-slate-600 my-3">${role==='staff'&&S.cart.length?'Keranjang yang belum disimpan akan hilang. ':''}Pesanan dan data lain tetap tersimpan.</p><div class="grid grid-cols-2 gap-2"><button onclick="closeModal()" class="py-3 border rounded-lg font-semibold">Tetap di Sini</button><button onclick="closeModal();logout()" class="py-3 bg-sambal text-white rounded-lg font-bold">Ya, Keluar</button></div>`)
 }
@@ -336,7 +349,7 @@ function ownerHTML(){
     <button onclick="confirmLogout()" class="ml-auto md:ml-0 bg-sambal text-white font-bold text-base rounded-lg px-5 py-3">Keluar</button>
   </header>
   <main class="max-w-6xl mx-auto p-3 md:p-5">
-    <div class="noprint flex gap-2 overflow-x-auto mb-4">${tb('dash','📊 Dashboard')}${tb('menu','🍽️ Kelola Menu & Stok')}${tb('sold','🧾 Pesanan Terjual')}${tb('exp','💸 Pengeluaran')}${tb('lap','📄 Laporan')}</div>
+    <div class="noprint flex gap-2 overflow-x-auto mb-4">${tb('dash','📊 Dashboard')}${tb('menu','🍽️ Kelola Menu & Stok')}${tb('sold','🧾 Pesanan Terjual')}${tb('exp','💸 Pengeluaran'+(dueBills().length?` <span class="ml-1 bg-sambal text-white text-xs rounded-full px-2 py-0.5">${dueBills().length}</span>`:''))}${tb('lap','📄 Laporan')}</div>
     ${O.tab==='dash'?dashPane():O.tab==='menu'?menuPane():O.tab==='sold'?soldPane():O.tab==='exp'?expPane():lapPane()}
   </main>`;
 }
@@ -351,7 +364,7 @@ function dashPane(){
     ${card('trx','Total Transaksi',td.length,td.filter(o=>o.status==='unpaid').length+' belum dibayar',"O.drill='trx';render()")}
     ${card('qty','Porsi Terjual',qty,'item pada transaksi lunas',"O.drill='qty';render()")}
     ${card('stock','Status Stok',low.length?low.length+' menipis':'Aman','klik untuk kelola stok',"O.tab='menu';O.low=true;render()",low.length>0)}
-  </div>${cashSummary(rev)}<div class="bg-white rounded-xl border p-4 overflow-x-auto">${drill(td,paid)}</div>`;
+  </div>${billAlerts()}${cashSummary(rev)}<div class="bg-white rounded-xl border p-4 overflow-x-auto">${drill(td,paid)}</div>`;
 }
 function tbl(h,rows){return `<table class="w-full text-sm"><thead><tr class="text-left border-b">${h.map(x=>`<th class="py-2 pr-3">${x}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr class="border-b last:border-0">${r.map(c=>`<td class="py-2 pr-3">${c}</td>`).join('')}</tr>`).join('')||`<tr><td class="py-4 text-slate-500" colspan="${h.length}">Belum ada data hari ini.</td></tr>`}</tbody></table>`}
 function drill(td,paid){
@@ -378,7 +391,7 @@ function expPane(){
   if(!expLoaded)return skRows(5);
   const l=expInRange(),f='w-full border rounded-lg p-3 bg-white';
   const rg=(k,t)=>`<button onclick="E.range='${k}';render()" class="px-4 rounded-lg font-semibold border ${E.range===k?'bg-pandan text-white border-pandan':'bg-white'}">${t}</button>`;
-  return `<div class="grid lg:grid-cols-3 gap-4">
+  return `${billSection()}<div class="grid lg:grid-cols-3 gap-4">
   <section class="bg-white rounded-xl border p-4 h-fit space-y-3"><h2 class="font-bold text-lg">Catat Pengeluaran</h2>
     <label class="block text-sm font-semibold">Tanggal<input id="x-tgl" type="date" value="${E.tgl||dayOf(Date.now())}" onchange="E.tgl=this.value" class="${f} font-normal"></label>
     <label class="block text-sm font-semibold">Kategori<select id="x-kat" onchange="E.kat=this.value" class="${f} font-normal">${KAT.map(k=>`<option ${k===E.kat?'selected':''}>${k}</option>`).join('')}</select></label>
@@ -398,6 +411,69 @@ function saveExp(){once(async()=>{
 })}
 function delExp(id){if(!confirm('Hapus catatan pengeluaran ini?'))return;once(async()=>{
   await rpc('owner_pengeluaran_hapus',{p_pin:ownerPin,p_id:id,p_user:OWNER});await loadExp();render();
+})}
+/* ---TAGIHAN RUTIN & GAJI--- */
+function dueLabel(b){
+  if(!b.due)return ['Dibayar kapan saja','bg-slate-100 text-slate-700'];
+  const n=sisaHari(b.due);
+  if(n<0)return ['Terlambat '+(-n)+' hari','bg-red-100 text-red-800'];
+  if(n===0)return ['Jatuh tempo hari ini','bg-orange-100 text-orange-800'];
+  if(n<=INGAT)return [n+' hari lagi','bg-yellow-100 text-yellow-800'];
+  return ['Terjadwal','bg-emerald-50 text-emerald-700'];
+}
+const badge=b=>{const [t,c]=dueLabel(b);return `<span class="text-xs font-semibold rounded-full px-2 py-1 ${c}">${t}</span>`};
+function billAlerts(){
+  if(billErr)return `<div class="bg-amber-50 border border-amber-300 rounded-xl p-3 text-sm mb-5">Tagihan belum bisa dimuat: ${esc(billErr)}</div>`;
+  const l=dueBills();if(!l.length)return '';
+  return `<div class="bg-white border-2 border-amber-300 rounded-xl p-4 mb-5"><h3 class="font-bold mb-2">🔔 Pengingat Pembayaran</h3>${l.map(b=>`<div class="flex flex-wrap items-center gap-2 py-2 border-t"><div class="flex-1 min-w-[150px]"><b>${esc(b.name)}</b><div class="text-xs text-slate-500">${b.due}${b.amt?' · '+rp(b.amt):''}</div></div>${badge(b)}<button onclick="payBill(${b.id})" class="px-4 rounded-lg bg-pandan text-white font-bold">Bayar</button></div>`).join('')}</div>`;
+}
+function billSection(){
+  if(billErr)return `<div class="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm mb-4">Tagihan belum bisa dimuat: ${esc(billErr)}<br>Pastikan <b>tambahan-tagihan.sql</b> sudah dijalankan.</div>`;
+  if(!billLoaded)return `<div class="mb-4">${skRows(3)}</div>`;
+  return `<section class="bg-white rounded-xl border p-4 mb-4"><div class="flex flex-wrap items-center gap-2 mb-3"><h2 class="font-bold text-lg flex-1">Tagihan Rutin &amp; Gaji</h2><button onclick="billForm()" class="px-4 rounded-lg bg-pandan text-white font-bold">+ Tambah</button></div>
+  <div class="grid md:grid-cols-2 gap-3">${bills.map(b=>`<div class="border rounded-xl p-3"><div class="flex justify-between gap-2"><b>${esc(b.name)}</b>${badge(b)}</div>
+   <div class="text-xs text-slate-500 my-1">${esc(b.cat)} · ${b.freq}${b.due?' · berikutnya '+b.due:''}${b.last?' · terakhir dibayar '+b.last:''}</div><div class="font-bold">${b.amt?rp(b.amt):'Nominal belum diisi'}</div>
+   <div class="flex gap-2 mt-2"><button onclick="payBill(${b.id})" class="flex-1 rounded-lg bg-pandan text-white font-bold">Bayar</button><button onclick="billForm(${b.id})" class="px-4 border rounded-lg">Edit</button><button onclick="delBill(${b.id})" class="px-4 border rounded-lg text-sambal">Hapus</button></div></div>`).join('')||'<p class="text-sm text-slate-500">Belum ada tagihan.</p>'}</div></section>`;
+}
+const fld='w-full border rounded-lg p-3 font-normal bg-white';
+const rupiahInput=(id,v,label)=>`<label class="block text-sm font-semibold">${label}<input id="${id}" inputmode="numeric" value="${v?dot(v):''}" oninput="this.value=dot(this.value)" class="${fld}"></label>`;
+function billForm(id){
+  const b=bills.find(x=>x.id===id)||{name:'',cat:'Gaji',freq:'Bulanan',amt:0,due:''};
+  const opt=(l,v)=>l.map(x=>`<option ${x===v?'selected':''}>${x}</option>`).join('');
+  openModal(`<h3 class="font-bold text-lg mb-3">${id?'Edit':'Tambah'} Tagihan</h3><div class="space-y-3">
+   <label class="block text-sm font-semibold">Nama<input id="b-name" value="${esc(b.name)}" placeholder="mis. Gaji Budi, Listrik" class="${fld}"></label>
+   <label class="block text-sm font-semibold">Kategori<select id="b-cat" class="${fld}">${opt(KAT.slice(1),b.cat)}</select></label>
+   <label class="block text-sm font-semibold">Jadwal<select id="b-freq" onchange="$('#b-duebox').classList.toggle('hidden',this.value==='Tanpa jadwal')" class="${fld}">${opt(FREK,b.freq)}</select><span class="text-xs text-slate-500 font-normal">Pilih "Tanpa jadwal" untuk gaji per penjualan.</span></label>
+   <label id="b-duebox" class="block text-sm font-semibold ${b.freq==='Tanpa jadwal'?'hidden':''}">Jatuh tempo berikutnya<input id="b-due" type="date" value="${b.due||''}" class="${fld}"></label>
+   ${rupiahInput('b-amt',b.amt,'Perkiraan nominal (boleh kosong)')}
+   <div class="grid grid-cols-2 gap-2"><button onclick="closeModal()" class="py-3 border rounded-lg">Batal</button><button onclick="saveBill(${id||'null'})" class="py-3 bg-pandan text-white rounded-lg font-bold">Simpan</button></div></div>`);
+}
+async function afterBill(){await Promise.all([loadExp(),loadBills()]);render()}
+function saveBill(id){once(async()=>{
+  const name=$('#b-name').value.trim(),freq=$('#b-freq').value,due=$('#b-due').value;
+  if(!name){toast('Nama wajib diisi');return}
+  if(freq!=='Tanpa jadwal'&&!due){toast('Isi tanggal jatuh tempo');return}
+  const r=await rpc('owner_tagihan_simpan',{p_pin:ownerPin,p_id:id,p_nama:name,p_kategori:$('#b-cat').value,p_frekuensi:freq,p_nominal:undot($('#b-amt').value),p_tempo:freq==='Tanpa jadwal'?null:due,p_user:OWNER});
+  if(r.ok){closeModal();await afterBill()}
+})}
+function delBill(id){if(!confirm('Hapus tagihan ini? Riwayat pengeluaran tetap tersimpan.'))return;once(async()=>{
+  await rpc('owner_tagihan_hapus',{p_pin:ownerPin,p_id:id,p_user:OWNER});await afterBill();
+})}
+function payBill(id){
+  const b=bills.find(x=>x.id===id);if(!b)return;
+  openModal(`<h3 class="font-bold text-lg">Bayar ${esc(b.name)}</h3><p class="text-sm text-slate-500 mb-3">${b.due?'Untuk jatuh tempo '+b.due:'Tanpa jadwal'}</p><div class="space-y-3">
+   <label class="block text-sm font-semibold">Tanggal bayar<input id="p-tgl" type="date" value="${dayOf(Date.now())}" class="${fld}"></label>
+   ${rupiahInput('p-amt',b.amt,b.cat==='Gaji'?'Gaji pokok (Rp)':'Jumlah (Rp)')}
+   ${b.cat==='Gaji'?rupiahInput('p-bonus',0,'Bonus (Rp, opsional)'):''}
+   <label class="block text-sm font-semibold">Keterangan (opsional)<input id="p-ket" class="${fld}"></label>
+   <div class="grid grid-cols-2 gap-2"><button onclick="closeModal()" class="py-3 border rounded-lg">Batal</button><button onclick="confirmBill(${id},${b.due?`'${b.due}'`:'null'})" class="py-3 bg-pandan text-white rounded-lg font-bold">Catat Pembayaran</button></div></div>`);
+}
+function confirmBill(id,due){once(async()=>{
+  const tgl=$('#p-tgl').value,amt=undot($('#p-amt').value),bonus=$('#p-bonus')?undot($('#p-bonus').value):0;
+  if(!tgl||amt+bonus<=0){toast('Tanggal dan jumlah wajib diisi');return}
+  const r=await rpc('owner_tagihan_bayar',{p_pin:ownerPin,p_id:id,p_tempo:due,p_tanggal:tgl,p_pokok:amt,p_bonus:bonus,p_ket:$('#p-ket').value.trim(),p_user:OWNER});
+  if(r.ok){closeModal();toast('Pembayaran dicatat')}
+  await afterBill();
 })}
 /* ---KELOLA MENU & STOK (CRUD)--- */
 function menuPane(){
